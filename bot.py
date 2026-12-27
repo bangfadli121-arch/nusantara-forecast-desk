@@ -155,28 +155,34 @@ def place_order(state, symbol, side, qty):
                "time_in_force": "gtc"}
     status, data, raw = curl_json(f"{API}/v1/orders", "POST", payload,
                                   auth=True)
-    if status == 0 or status >= 500:
-        # Ambiguous: ask the venue what it recorded for this id first.
-        time.sleep(5)
+    # The venue answers 202/accepted and fills asynchronously (~1s), so
+    # poll by client_order_id until the order reaches a terminal state
+    # instead of trusting filled_qty on the intake response.
+    order = {}
+    if isinstance(data, dict):
+        order = data.get("order") or {}
+    for _ in range(30):
+        if order.get("status") in ("filled", "cancelled", "rejected",
+                                   "expired", "partially_filled"):
+            break
+        if status not in (0, 200, 201, 202) and status < 500:
+            break
+        time.sleep(3)
         found = get_json(
             f"{API}/v1/orders?client_order_id={urllib.parse.quote(cid)}",
             auth=True)
-        log(f"order {cid} ambiguous status={status}; lookup={found}")
-        if found:
-            data = found if isinstance(found, dict) else {"order": found}
+        items = (found or {}).get("items") if isinstance(found, dict) \
+            else None
+        if items:
+            order = items[0]
             status = 200
-    order = {}
-    if isinstance(data, dict):
-        order = data.get("order") or data
-        if isinstance(order, list):
-            order = order[0] if order else {}
     filled = float(order.get("filled_qty") or 0)
     avg = order.get("avg_fill_price") or order.get("average_price") \
         or order.get("fill_price") or order.get("price")
     log(f"order {cid} {side} {qty:.2f} {symbol} status={status} "
         f"order_status={order.get('status')} filled_qty={filled} "
         f"avg={avg} reason={order.get('reason') or order.get('reject_reason')}")
-    if status not in (200, 201):
+    if status not in (200, 201, 202):
         log(f"  error body: {raw[:300]}")
     if filled > 0:
         state["fills"] += 1
@@ -268,8 +274,9 @@ def event_end_date(event_id):
 
 
 # ---------------------------------------------------------------- cycle
-def reconcile(state, venue_positions):
+def reconcile(state, venue_positions, instruments=()):
     held = state["positions"]
+    by_symbol = {i["symbol"]: i for i in instruments}
     for sym in list(held):
         if sym not in venue_positions:
             log(f"reconcile: {sym} no longer held (sold/resolved)")
@@ -279,13 +286,21 @@ def reconcile(state, venue_positions):
     for sym, pos in venue_positions.items():
         if sym not in held:
             raw = pos["raw"]
-            entry = raw.get("avg_price") or raw.get("average_price") \
-                or raw.get("avg_cost") or 0
-            held[sym] = {"qty": pos["qty"], "entry": float(entry or 0),
-                         "name": sym, "slug": "", "side": "yes",
-                         "end": "", "cluster": sym, "tranches": 2,
-                         "target": 0}
-            log(f"reconcile: adopted unknown holding {sym} qty={pos['qty']}")
+            entry = float(raw.get("avg_cost") or raw.get("avg_price")
+                          or raw.get("average_price") or 0)
+            inst = by_symbol.get(sym, {})
+            name = inst.get("name", sym)
+            held[sym] = {
+                "qty": pos["qty"], "entry": entry, "name": name,
+                "slug": state["slug_cache"].get(name, ""),
+                "side": inst.get("outcome_side",
+                                 raw.get("outcome_side", "yes")),
+                "end": "", "cluster": cluster_of(
+                    name, inst.get("event_id", sym)),
+                "tranches": 1,
+                "target": target_notional(entry) if entry else 0}
+            log(f"reconcile: adopted holding {sym} qty={pos['qty']} "
+                f"entry={entry}")
 
 
 def refresh_quotes(state, instruments):
@@ -328,8 +343,8 @@ def run_cycle(state):
     if venue_positions is None:
         log("positions fetch failed; skipping cycle")
         return
-    reconcile(state, venue_positions)
     instruments = fetch_instruments()
+    reconcile(state, venue_positions, instruments)
     quotes = refresh_quotes(state, instruments)
     if account:
         log(f"equity={account.get('equity')} cash={account.get('cash')} "
@@ -406,7 +421,7 @@ def run_cycle(state):
             target = target_notional(q["ask"])
             if deployed + target > MAX_DEPLOYED:
                 continue
-            if state["fills"] == 0 and not state["positions"]:
+            if not state["history"] and not state["positions"]:
                 qty = 25.0                      # probe order first
                 tranche = 0
             else:

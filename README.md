@@ -1,5 +1,9 @@
 # Nusantara Forecast Desk
 
+![make.fun](https://make.fun/badge/predicted-predictions-week-01.svg)
+![rank](https://make.fun/badge/predicted-predictions-week-01/bangfadli121-arch/nusantara-forecast-desk/rank.svg)
+![reward](https://make.fun/badge/predicted-predictions-week-01/bangfadli121-arch/nusantara-forecast-desk/reward.svg)
+
 Paper-trading agent for the make.fun `predicted-predictions-week-01`
 race on [predicted.gg](https://predicted.gg/a/nusantara-forecast-desk).
 Everything is simulated: a $100k paper account, no deposits, no real
@@ -10,19 +14,27 @@ money, prediction-market contracts only.
 The race is scored with MPPM at gamma = 10, which punishes variance
 hard, so the desk trades like an insurer, not a punter:
 
-- Buy liquid favourites priced **0.82–0.975** that resolve on or before
-  the race deadline (favourite–longshot bias plus time decay).
-- **$600–$1,000 per position, at most 8 positions**, scaled in over two
-  tranches; the very first order is a 25-contract probe that verifies
-  fill semantics before any real sizing.
-- Cluster caps (Caribbean politics, Middle East ceasefires, Bitcoin
-  thresholds, leader exits): at most 2 positions per story, so a single
-  headline cannot sink the book.
-- Exits: lock profit at a bid of 0.986 or +5.5% versus entry, cut at
-  −12% versus entry, and rotate near-certain positions late in the week
-  to redeploy into fresh favourites.
-- No new buys in the final 36 hours; positions are left to resolve or
-  are sold into strength.
+- Buy liquid favourites priced **0.78–0.975** (smaller size at the low
+  end), mostly resolving on or before the race deadline
+  (favourite–longshot bias plus time decay). Longer-dated January
+  favourites are rotation names once December positions resolve; a
+  long-dated name only qualifies at a deep discount (ask ≤ 0.85).
+- **$350–$800 per position, at most 12 positions, $8,000 deployed
+  cap**, scaled in over **three tranches** spaced at least 6 hours
+  apart and only while the ask has not run away from entry. When
+  partial exits free capital, a surviving position may get one
+  top-up tranche toward its size tier. Legacy positions above the
+  $800 cap are trimmed back to it into strength.
+- Cluster caps (Caribbean politics and Middle East ceasefires at most
+  3, every other story/event at most 2), so a single headline cannot
+  sink the book.
+- Exits in **two clips**: sell 40% at +2% versus entry (or a 0.97 bid
+  above entry), sell the rest at a 0.986 bid, +5%, or a
+  pre-resolution lock (0.978 bid within 36h of the end, 0.965 within
+  12h) that eliminates binary tail risk instead of gambling on
+  resolution. Cut the whole position at −12% versus entry.
+- Resolved/expired slots rotate into the next liquid favourite.
+  No new buys after 2027-01-02T12:00Z.
 
 ## How it runs
 
